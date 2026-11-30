@@ -56,3 +56,18 @@ The live ECS API can be tested at:
 Blue/green deployment uses two environments. The current production environment (blue) continues serving traffic while a new environment (green) is prepared and tested. Traffic is switched to green after validation.
 
 This lab's ECS service uses rolling deployments rather than a configured blue/green deployment.
+## Deployment Verification
+
+The GitHub Actions workflow completed successfully.
+
+- Workflow: `Deploy PropertyLite to ECS`
+- Run ID: `46476362218`
+- Branch: `main`
+- Result: Successful
+
+The deployed API's `/health` endpoint was reachable during testing and returned:
+
+```json
+{
+  "status": "ok"
+}
