@@ -1,0 +1,21 @@
+{
+  "family": "property-api",
+  "requiresCompatibilities": ["FARGATE"],
+  "networkMode": "awsvpc",
+  "cpu": "256",
+  "memory": "512",
+  "executionRoleArn": "arn:aws:iam::992382382027:role/ecs-task-execution-role",
+  "containerDefinitions": [
+    {
+      "name": "property-api",
+      "image": "992382382027.dkr.ecr.us-east-1.amazonaws.com/property-api:latest",
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 8080,
+          "protocol": "tcp"
+        }
+      ]
+    }
+  ]
+}
