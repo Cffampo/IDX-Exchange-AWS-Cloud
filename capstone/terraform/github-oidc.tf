@@ -36,7 +36,7 @@ data "aws_iam_policy_document" "github_assume_role" {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
       values = [
-        "repo:Cffampo/IDX-Exchange-AWS-Cloud:ref:refs/heads/main"
+        "repo:Cffampo@89752036/IDX-Exchange-AWS-Cloud@1380208888:ref:refs/heads/main"
       ]
     }
   }
