@@ -1,20 +1,32 @@
-name: Deploy PropertyLite to ECS
+name: Deploy PropertyLite with Blue-Green
 
 on:
   push:
     branches:
       - main
+    paths:
+      - "propertylite/**"
+      - "capstone/deployment/**"
+      - ".github/workflows/deploy.yml"
 
 permissions:
   contents: read
+  id-token: write
+
+env:
+  AWS_REGION: us-east-1
+  ECS_CLUSTER: propertylite-capstone-cluster
+  ECS_SERVICE: propertylite-capstone-service
+  TASK_FAMILY: propertylite-capstone-task
+  ECR_REPOSITORY: propertylite-capstone
+  CODEDEPLOY_APP: propertylite-capstone-app
+  CODEDEPLOY_GROUP: propertylite-capstone-deployment-group
+  CONTAINER_NAME: propertylite
+  CONTAINER_PORT: "8080"
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-
-    permissions:
-      id-token: write
-      contents: read
 
     steps:
       - name: Checkout repository
@@ -23,26 +35,116 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::992382382027:role/github-actions-deploy-role
-          aws-region: us-east-1
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
 
-      - name: Login to Amazon ECR
+      - name: Build and push immutable image
+        id: image
         run: |
-          aws ecr get-login-password --region us-east-1 | \
-            docker login --username AWS --password-stdin \
-            992382382027.dkr.ecr.us-east-1.amazonaws.com
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          IMAGE="${REGISTRY}/${ECR_REPOSITORY}:${GITHUB_SHA}"
 
-      - name: Build and push Docker image
-        run: |
-          docker build -t property-api:latest ./propertylite
-          docker tag property-api:latest \
-            992382382027.dkr.ecr.us-east-1.amazonaws.com/property-api:latest
-          docker push \
-            992382382027.dkr.ecr.us-east-1.amazonaws.com/property-api:latest
+          aws ecr get-login-password --region "$AWS_REGION" | \
+            docker login --username AWS --password-stdin "$REGISTRY"
 
-      - name: Deploy to Amazon ECS
+          docker build -t "$IMAGE" ./propertylite
+          docker push "$IMAGE"
+
+          echo "uri=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Register updated ECS task definition
+        id: taskdef
+        env:
+          IMAGE_URI: ${{ steps.image.outputs.uri }}
         run: |
-          aws ecs update-service \
-            --cluster training-cluster \
-            --service property-api-service \
-            --force-new-deployment
+          aws ecs describe-task-definition \
+            --task-definition "$TASK_FAMILY" \
+            --query taskDefinition \
+            > current-task-definition.json
+
+          jq --arg IMAGE "$IMAGE_URI" '
+            .containerDefinitions |= map(
+              if .name == "propertylite"
+              then .image = $IMAGE
+              else .
+              end
+            )
+            | del(
+                .taskDefinitionArn,
+                .revision,
+                .status,
+                .requiresAttributes,
+                .compatibilities,
+                .registeredAt,
+                .registeredBy
+              )
+          ' current-task-definition.json > new-task-definition.json
+
+          TASK_ARN=$(aws ecs register-task-definition \
+            --cli-input-json file://new-task-definition.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+
+          echo "arn=$TASK_ARN" >> "$GITHUB_OUTPUT"
+
+      - name: Create CodeDeploy AppSpec
+        env:
+          TASK_ARN: ${{ steps.taskdef.outputs.arn }}
+        run: |
+          jq -n \
+            --arg task "$TASK_ARN" \
+            --arg container "$CONTAINER_NAME" \
+            --argjson port "$CONTAINER_PORT" \
+            '{
+              version: "0.0",
+              Resources: [
+                {
+                  TargetService: {
+                    Type: "AWS::ECS::Service",
+                    Properties: {
+                      TaskDefinition: $task,
+                      LoadBalancerInfo: {
+                        ContainerName: $container,
+                        ContainerPort: $port
+                      },
+                      PlatformVersion: "LATEST"
+                    }
+                  }
+                }
+              ]
+            }' > appspec.json
+
+      - name: Start blue-green deployment
+        id: deployment
+        run: |
+          APPSPEC=$(jq -c . appspec.json)
+
+          jq -n \
+            --arg app "$CODEDEPLOY_APP" \
+            --arg group "$CODEDEPLOY_GROUP" \
+            --arg content "$APPSPEC" \
+            '{
+              applicationName: $app,
+              deploymentGroupName: $group,
+              revision: {
+                revisionType: "AppSpecContent",
+                appSpecContent: {
+                  content: $content
+                }
+              }
+            }' > deployment.json
+
+          DEPLOYMENT_ID=$(aws deploy create-deployment \
+            --cli-input-json file://deployment.json \
+            --query deploymentId \
+            --output text)
+
+          echo "id=$DEPLOYMENT_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for deployment
+        run: |
+          aws deploy wait deployment-successful \
+            --deployment-id "${{ steps.deployment.outputs.id }}"
+
+          echo "Blue-green deployment completed successfully."
