@@ -152,3 +152,4 @@ jobs:
 # OIDC trust policy corrected
 # Deployment permission updated
 # Retry after IAM permission fix
+# Retry after CodeDeploy revision permission fix
