@@ -149,3 +149,4 @@ jobs:
 
           echo "Blue-green deployment completed successfully."
 # Enabled deployment workflow
+# OIDC trust policy corrected
