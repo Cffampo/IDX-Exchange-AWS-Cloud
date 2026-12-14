@@ -148,3 +148,4 @@ jobs:
             --deployment-id "${{ steps.deployment.outputs.id }}"
 
           echo "Blue-green deployment completed successfully."
+# Enabled deployment workflow
